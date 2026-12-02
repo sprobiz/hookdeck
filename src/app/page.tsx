@@ -17,7 +17,12 @@ import {
   ChevronDown,
   Loader2,
   Crown,
+  LogIn,
+  LogOut,
+  Coins,
 } from "lucide-react";
+import { onAuthStateChanged, User } from "firebase/auth";
+import { auth, signInWithGoogle, logoutUser, getOrCreateUserProfile } from "@/lib/firebase";
 import SlideViewer from "@/components/SlideViewer";
 import PricingSection from "@/components/PricingSection";
 import ThemeShowcase from "@/components/ThemeShowcase";
@@ -43,8 +48,11 @@ export default function Home() {
   const [detectedFrameworkName, setDetectedFrameworkName] = useState("");
   const [deck, setDeck] = useState<DeckResponse | null>(null);
   const [userPlan, setUserPlan] = useState<UserPlan>("free");
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [credits, setCredits] = useState<number>(3);
+  const [authLoading, setAuthLoading] = useState<boolean>(false);
 
-  // 유저 플랜 hydration
+  // 유저 플랜 hydration & Firebase Auth 상태 구독
   useEffect(() => {
     if (typeof window !== "undefined") {
       const savedPlan = localStorage.getItem("hookdeck_user_plan") as UserPlan | null;
@@ -52,7 +60,46 @@ export default function Home() {
         setUserPlan(savedPlan);
       }
     }
+
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (user) {
+        try {
+          const profile = await getOrCreateUserProfile(user);
+          setCredits(profile.credits);
+          if (profile.plan && profile.plan !== "free") {
+            setUserPlan(profile.plan);
+            localStorage.setItem("hookdeck_user_plan", profile.plan);
+          }
+        } catch (err) {
+          console.error("Failed to load user profile:", err);
+        }
+      } else {
+        setCredits(3);
+      }
+    });
+
+    return () => unsubscribe();
   }, []);
+
+  const handleGoogleLogin = async () => {
+    try {
+      setAuthLoading(true);
+      await signInWithGoogle();
+    } catch (err) {
+      console.error("Google login failed:", err);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await logoutUser();
+    } catch (err) {
+      console.error("Logout failed:", err);
+    }
+  };
 
   const t = translations[lang];
 
@@ -314,6 +361,38 @@ export default function Home() {
                 KO
               </button>
             </div>
+
+            {/* 보유 크레딧 배지 & Google 1초 로그인/로그아웃 */}
+            {firebaseUser ? (
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                  <Coins className="w-3.5 h-3.5 text-amber-400" />
+                  <span>{credits} {lang === "ko" ? "크레딧" : "Credits"}</span>
+                </span>
+                <button
+                  onClick={handleLogout}
+                  title={firebaseUser.email || "Logout"}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 transition"
+                >
+                  {firebaseUser.photoURL && (
+                    <img src={firebaseUser.photoURL} alt="" className="w-4 h-4 rounded-full" />
+                  )}
+                  <span className="hidden sm:inline max-w-[90px] truncate">
+                    {firebaseUser.displayName || firebaseUser.email?.split("@")[0]}
+                  </span>
+                  <LogOut className="w-3.5 h-3.5 text-slate-400" />
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={handleGoogleLogin}
+                disabled={authLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white border border-slate-700 transition shadow-sm"
+              >
+                <LogIn className="w-3.5 h-3.5 text-pink-400" />
+                <span>{authLoading ? "..." : lang === "ko" ? "Google 로그인" : "Google Sign In"}</span>
+              </button>
+            )}
 
             {userPlan !== "free" ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
@@ -643,7 +722,12 @@ export default function Home() {
           <PricingSection
             lang={lang}
             userPlan={userPlan}
-            onPlanSelected={(newPlan) => setUserPlan(newPlan)}
+            onPlanSelected={(newPlan, updatedCredits) => {
+              setUserPlan(newPlan);
+              if (typeof updatedCredits === "number") {
+                setCredits(updatedCredits);
+              }
+            }}
           />
         </section>
       </main>

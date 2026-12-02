@@ -5,11 +5,12 @@ import PayPalButton from "./PayPalButton";
 import { Check, Zap, Crown, Building2, ShieldCheck, Sparkles, CheckCircle2, ArrowRight, FileDown } from "lucide-react";
 import { translations, Language } from "@/utils/translations";
 import { UserPlan } from "@/types/deck";
+import { auth, recordOrderAndCredits } from "@/lib/firebase";
 
 interface PricingSectionProps {
   lang: Language;
   userPlan?: UserPlan;
-  onPlanSelected?: (plan: UserPlan) => void;
+  onPlanSelected?: (plan: UserPlan, updatedCredits?: number) => void;
 }
 
 export default function PricingSection({ lang, userPlan = "free", onPlanSelected }: PricingSectionProps) {
@@ -64,15 +65,26 @@ export default function PricingSection({ lang, userPlan = "free", onPlanSelected
     },
   ];
 
-  const handlePaymentSuccess = (details: any, planId?: string) => {
+  const handlePaymentSuccess = async (details: any, planId?: string) => {
     console.log("Payment Approved:", details, "Plan:", planId);
     const activePlan = (planId || selectedPlan || "pro") as UserPlan;
+    const matchedPlan = plans.find((p) => p.id === activePlan);
+    const amount = matchedPlan?.price || "39";
+
     if (typeof window !== "undefined") {
       localStorage.setItem("hookdeck_user_plan", activePlan);
     }
+
+    let updatedCredits: number | undefined;
+    try {
+      updatedCredits = await recordOrderAndCredits(auth.currentUser, activePlan, amount, details);
+    } catch (err) {
+      console.error("Failed to record order/credits in Firestore:", err);
+    }
+
     setCelebrationPlan(activePlan);
     if (onPlanSelected) {
-      onPlanSelected(activePlan);
+      onPlanSelected(activePlan, updatedCredits);
     }
   };
 
